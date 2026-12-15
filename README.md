@@ -281,3 +281,42 @@ Thanks to these great repositories: [PoseDiffusion](https://github.com/facebookr
 See the [LICENSE](./LICENSE.txt) file for details about the license under which this code is made available.
 
 Please note that only this [model checkpoint](https://huggingface.co/facebook/VGGT-1B-Commercial) allows commercial usage. This new checkpoint achieves the same performance level (might be slightly better) as the original one, e.g., AUC@30: 90.37 vs. 89.98 on the Co3D dataset.
+
+---
+
+## Local Video/Image Point Cloud & RGB-D Extractor (`export_pcd.py`)
+
+`export_pcd.py` is the streamlined Stage-1 extractor for VGGT (with shared helpers in `../pipeline_utils.py`). Given an input video or image folder, it runs VGGT at `518`-px width (for peak depth confidence) and exports everything needed by `../tsdf/tsdf_mesh.py` and `../2dgs/run_2dgs.py`:
+
+- `pointcloud.pcd`: filtered colored point cloud (`--conf_threshold`, optional `--mask_sky` / `--mask_black_bg` / `--mask_white_bg`)
+- `cameras.npz` / `cameras.json`: OpenCV intrinsics + world-to-cam / cam-to-world extrinsics at VGGT crop resolution (e.g. `518x322`)
+- `cameras_orig.npz` / `cameras_orig.json`: exact camera intrinsics inverted back to the original source frame resolution
+- `images/*.png`, `depth/*.npy` (`float32`), `depth_conf/*.npy` (`float32`, pre-multiplied by non-sky mask when `--mask_sky` is enabled) unless `--no_save_rgbd` is passed
+- `source_meta.json`: source input path, `video_fps`, `preprocess_mode`, `conf_threshold`, and mask flags so downstream `tsdf` and `2dgs` scripts locate full-resolution video/image frames automatically without persisting `images_orig/` (pass `--save_orig` only if you want `images_orig/` written to disk)
+
+### Command (`lakeside_house`)
+
+```bash
+cd /home/cv/Public/ceam/vggt
+HF_HUB_OFFLINE=1 python3 export_pcd.py \
+  --input /home/cv/Downloads/videos/lakeside_house/main.mp4 \
+  --output /home/cv/Downloads/videos/lakeside_house/vggt_out \
+  --video_fps 1.0 \
+  --conf_threshold 20.0 \
+  --mask_sky
+```
+
+Optional flags:
+- `--save_orig`: persist full original-resolution RGB frames in `images_orig/` (off by default)
+- `--no_save_cameras`: skip writing `cameras*.{npz,json}`
+- `--no_save_rgbd`: skip writing `images/`, `depth/`, `depth_conf/`
+- `--use_point_map`: use direct `world_points` head instead of unprojected depth maps
+- `--preprocess_mode {crop,pad}`
+
+### Observed Output (`/home/cv/Downloads/videos/lakeside_house/vggt_out`, `1m55s`)
+- `pointcloud.pcd` (`286M`): `18,681,152` colored points (`140` frames at `518x322`, `conf_threshold=20.0`, `--mask_sky`)
+- `images/`, `depth/`, `depth_conf/`, `cameras*.{npz,json}`, `source_meta.json` (valid depth `min=0.396`, `median=0.856`, `p95=1.480`, `max=2.028`)
+
+Downstream reconstruction + automatic UV texture baking now runs via:
+- [../tsdf/tsdf_mesh.py](../tsdf/tsdf_mesh.py)
+- [../2dgs/run_2dgs.py](../2dgs/run_2dgs.py)
